@@ -3,6 +3,7 @@ package com.android.packageinstaller;
 import android.content.Intent;
 import android.content.pm.PackageInfo;
 import android.content.pm.PackageManager;
+import android.content.pm.Signature;
 import android.graphics.drawable.Drawable;
 import android.net.Uri;
 import android.os.Bundle;
@@ -20,6 +21,7 @@ import android.widget.TextView;
 
 import java.io.File;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.List;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -158,9 +160,7 @@ public class PromptActivity extends GlassActivity {
                 Drawable d = getPackageManager().getApplicationIcon(info.applicationInfo);
                 if (d != null) iconView.setImageDrawable(d);
             } catch (Throwable ignored) { }
-            addLine("版本", TextUtils.isEmpty(info.versionName)
-                    ? String.valueOf(info.versionCode)
-                    : info.versionName + " (" + info.versionCode + ")");
+            bindVersions(info);
         } else {
             nameView.setText(files.isEmpty() ? "未知" : files.get(0).getName());
         }
@@ -174,7 +174,97 @@ public class PromptActivity extends GlassActivity {
         installButton.setAlpha(1f);
     }
 
+    /**
+     * Shows how the APK being installed compares with the copy already on the
+     * device: old version -> new version, upgrade / downgrade / same, and
+     * whether the signing certificates match.
+     */
+    private void bindVersions(PackageInfo info) {
+        PackageInfo installed = null;
+        try {
+            installed = getPackageManager().getPackageInfo(info.packageName, 0);
+        } catch (PackageManager.NameNotFoundException ignored) {
+            // not installed yet
+        } catch (Throwable t) {
+            Log.w(TAG, "installed package query failed", t);
+        }
+
+        if (installed == null) {
+            addLine("版本", versionText(info));
+            addLine("状态", "新安装", textSecondary());
+            return;
+        }
+
+        long oldCode = longVersionCode(installed);
+        long newCode = longVersionCode(info);
+        addLine("版本", versionText(installed) + " → " + versionText(info));
+
+        String state;
+        int color;
+        if (newCode > oldCode) {
+            state = "升级";
+            color = accent();
+        } else if (newCode < oldCode) {
+            state = "降级";
+            color = destructive();
+        } else {
+            state = "相同版本";
+            color = textSecondary();
+        }
+        addLine("状态", state, color);
+
+        // A different signing certificate means the update will be rejected.
+        try {
+            PackageInfo current = getPackageManager()
+                    .getPackageInfo(info.packageName, signatureFlags());
+            Signature[] oldSigners = signersOf(current);
+            Signature[] newSigners = signersOf(info);
+            if (oldSigners != null && newSigners != null
+                    && oldSigners.length > 0 && newSigners.length > 0) {
+                boolean same = Arrays.equals(oldSigners, newSigners);
+                addLine("签名", same ? "一致" : "不一致，无法覆盖安装",
+                        same ? textPrimary() : destructive());
+            }
+        } catch (Throwable t) {
+            Log.w(TAG, "signature check failed", t);
+        }
+    }
+
+    private static int signatureFlags() {
+        return android.os.Build.VERSION.SDK_INT >= 28
+                ? PackageManager.GET_SIGNING_CERTIFICATES
+                : PackageManager.GET_SIGNATURES;
+    }
+
+    @SuppressWarnings("deprecation")
+    private static Signature[] signersOf(PackageInfo pi) {
+        if (pi == null) return null;
+        if (android.os.Build.VERSION.SDK_INT >= 28) {
+            return pi.signingInfo == null ? null : pi.signingInfo.getApkContentsSigners();
+        }
+        return pi.signatures;
+    }
+
+    @SuppressWarnings("deprecation")
+    private static long longVersionCode(PackageInfo pi) {
+        return android.os.Build.VERSION.SDK_INT >= 28
+                ? pi.getLongVersionCode()
+                : pi.versionCode;
+    }
+
+    private static String versionText(PackageInfo pi) {
+        // Only the version name: appending the versionCode in parentheses made
+        // both rows visually noisy. Version codes are still compared internally.
+        return TextUtils.isEmpty(pi.versionName)
+                ? String.valueOf(longVersionCode(pi))
+                : pi.versionName;
+    }
+
     private void addLine(String key, String value) {
+        addLine(key, value, textPrimary());
+    }
+
+    private void addLine(String key, String value, int valueColor) {
         LinearLayout line = row();
         line.setPadding(0, dp(3), 0, dp(3));
         TextView k = new TextView(this);
@@ -187,7 +277,7 @@ public class PromptActivity extends GlassActivity {
         TextView v = new TextView(this);
         v.setText(value);
         v.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13);
-        v.setTextColor(textPrimary());
+        v.setTextColor(valueColor);
 
         v.setTextIsSelectable(true);
         line.addView(v, new LinearLayout.LayoutParams(
@@ -234,7 +324,7 @@ public class PromptActivity extends GlassActivity {
     private PackageInfo parse(File apk) {
         try {
             PackageManager pm = getPackageManager();
-            PackageInfo info = pm.getPackageArchiveInfo(apk.getAbsolutePath(), 0);
+            PackageInfo info = pm.getPackageArchiveInfo(apk.getAbsolutePath(), signatureFlags());
             if (info != null && info.applicationInfo != null) {
                 info.applicationInfo.sourceDir = apk.getAbsolutePath();
                 info.applicationInfo.publicSourceDir = apk.getAbsolutePath();
