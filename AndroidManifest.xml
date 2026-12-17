@@ -1,8 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     package="com.android.packageinstaller"
-    android:versionCode="1000001602"
-    android:versionName="8.5.1-compare">
+    android:versionCode="1000001905"
+    android:versionName="9.0.5-settings">
 
     <uses-permission android:name="android.permission.INSTALL_PACKAGES" />
     <uses-permission android:name="android.permission.DELETE_PACKAGES" />
@@ -17,14 +17,32 @@
     <uses-permission android:name="android.permission.REQUEST_DELETE_PACKAGES" />
     <uses-permission android:name="android.permission.QUERY_ALL_PACKAGES" />
     <uses-permission android:name="android.permission.UPDATE_PACKAGES_WITHOUT_USER_ACTION" />
+    <uses-permission android:name="android.permission.WRITE_MEDIA_STORAGE" />
+    <uses-permission android:name="android.permission.MANAGE_EXTERNAL_STORAGE" />
 
     <application
-        android:label="Package Installer"
+        android:label="Openinstall"
+        android:icon="@drawable/ic_launcher"
+        android:roundIcon="@drawable/ic_launcher"
         android:allowBackup="false"
+        android:requestLegacyExternalStorage="true"
         android:directBootAware="true"
         android:hasCode="true">
 
-        <!-- 唯一的用户可见界面：浮层确认框，默认焦点在“取消” -->
+        <!-- 桌面入口：操作与显示设置 -->
+        <activity
+            android:name=".SettingsActivity"
+            android:exported="true"
+            android:label="Openinstall"
+            android:icon="@drawable/ic_launcher"
+            android:theme="@style/Theme.Installer.Settings">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity>
+
+        <!-- 用户可见的安装确认框，默认焦点在“取消” -->
         <activity
             android:name=".PromptActivity"
             android:exported="true"

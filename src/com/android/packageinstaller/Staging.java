@@ -31,7 +31,11 @@ final class Staging {
         File dir = dir(ctx);
         List<File> out = new ArrayList<>();
         for (int i = 0; i < uris.size(); i++) {
-            out.add(stageOne(ctx, uris.get(i), dir, i));
+            try {
+                out.add(stageOne(ctx, uris.get(i), dir, i));
+            } catch (Throwable t) {
+                Log.e(TAG, "skip unreadable uri " + uris.get(i), t);
+            }
         }
         return out;
     }

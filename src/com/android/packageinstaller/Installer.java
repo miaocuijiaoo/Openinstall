@@ -140,10 +140,13 @@ final class Installer {
         switch (status) {
             case PackageInstaller.STATUS_FAILURE_ABORTED: return "安装被中止";
             case PackageInstaller.STATUS_FAILURE_BLOCKED: return "被系统阻止";
-            case PackageInstaller.STATUS_FAILURE_CONFLICT: return "签名或版本冲突";
-            case PackageInstaller.STATUS_FAILURE_INCOMPATIBLE: return "与系统不兼容";
+            case PackageInstaller.STATUS_FAILURE_CONFLICT:
+                return "签名或版本冲突（若签名与原版不一致，ROM 开了签名白名单时需要 Core Patch）";
+            case PackageInstaller.STATUS_FAILURE_INCOMPATIBLE:
+                return "与系统不兼容（ABI / minSDK 可能不匹配）";
             case PackageInstaller.STATUS_FAILURE_INVALID: return "安装包无效";
-            case PackageInstaller.STATUS_FAILURE_STORAGE: return "存储空间不足";
+            case PackageInstaller.STATUS_FAILURE_STORAGE:
+                return "存储空间不足（清理空间后重试）";
             default: return "安装失败(" + status + ")";
         }
     }

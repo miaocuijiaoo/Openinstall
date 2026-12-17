@@ -16,4 +16,10 @@
         <item name="android:windowAnimationStyle">@null</item>
         <item name="android:windowContentOverlay">@null</item>
     </style>
+
+    <!-- 设置页：普通全屏窗口，颜色在代码里按深/浅色模式设置 -->
+    <style name="Theme.Installer.Settings" parent="@android:style/Theme.DeviceDefault.NoActionBar">
+        <item name="android:windowBackground">@android:color/transparent</item>
+        <item name="android:colorAccent">#0A84FF</item>
+    </style>
 </resources>

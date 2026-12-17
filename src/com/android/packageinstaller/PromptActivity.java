@@ -6,6 +6,7 @@ import android.content.pm.PackageManager;
 import android.content.pm.Signature;
 import android.graphics.drawable.Drawable;
 import android.net.Uri;
+import android.os.Build;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
@@ -13,7 +14,6 @@ import android.text.TextUtils;
 import android.util.Log;
 import android.util.TypedValue;
 import android.view.Gravity;
-import android.view.View;
 import android.view.ViewGroup;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
@@ -22,24 +22,42 @@ import android.widget.TextView;
 import java.io.File;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Enumeration;
 import java.util.List;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.zip.ZipEntry;
+import java.util.zip.ZipFile;
 
-/** Liquid-glass confirm sheet: icon, identity, 取消 / 安装. Default action is 取消. */
+/**
+ * Liquid-glass confirm sheet: icon, identity, 取消 / 安装. Default action is 取消.
+ * The extra rows (version comparison, signature, split check, hardening,
+ * permissions, toggles) can each be switched off from SettingsActivity.
+ */
 public class PromptActivity extends GlassActivity {
-
 
     private final Handler main = new Handler(Looper.getMainLooper());
     private final ExecutorService io = Executors.newSingleThreadExecutor();
     private final AtomicBoolean decided = new AtomicBoolean(false);
     private final List<File> staged = new ArrayList<>();
+    private final List<String> oriFiles = new ArrayList<>();
+    private final List<String> oriPaths = new ArrayList<>();
 
     private TextView installButton;
     private ImageView iconView;
+    private TextView nameView;
+    private TextView pkgView;
+    private TextView downToggle;
+    private TextView delToggle;
+    private LinearLayout detailView;
+
     private String label = "";
     private boolean launched;
+    private boolean delApk;
+    private boolean downRequired;
+    private boolean splitMissing;
+    private boolean allowDown = true;
 
     @Override
     protected void onCreate(Bundle state) {
@@ -51,14 +69,24 @@ public class PromptActivity extends GlassActivity {
                 // rather than returning silently, which is what made the dialog
                 // vanish without a trace.
                 Log.e(TAG, "content was null, building an emergency content view");
-                content = new android.widget.LinearLayout(this);
-                content.setOrientation(android.widget.LinearLayout.VERTICAL);
+                content = new LinearLayout(this);
+                content.setOrientation(LinearLayout.VERTICAL);
                 int pad = dp(24);
                 content.setPadding(pad, pad, pad, pad);
                 content.setBackgroundColor(0xF2FFFFFF);
                 setContentView(content);
             }
             final List<Uri> uris = collect(getIntent());
+            delApk = Settings.get(this, Settings.DELETE_APK, false);
+            allowDown = Settings.get(this, Settings.ALLOW_DOWN, true);
+            oriFiles.clear();
+            oriPaths.clear();
+            for (Uri uri : uris) {
+                try {
+                    // Keep the URI itself (content:// included), not just file paths.
+                    oriFiles.add(uri.toString());
+                } catch (Throwable ignored) { }
+            }
             build();
             fitSheet();
             if (uris.isEmpty()) {
@@ -80,10 +108,28 @@ public class PromptActivity extends GlassActivity {
             }
             io.execute(() -> {
                 try {
+                    // Resolve real paths now, while the URI read grant from the
+                    // caller is still valid; ProgressActivity runs after we finish.
+                    final List<String> resolvedPaths = new ArrayList<>();
+                    for (Uri uri : uris) {
+                        String path = null;
+                        try {
+                            if ("file".equals(uri.getScheme())) {
+                                path = uri.getPath();
+                            } else if ("content".equals(uri.getScheme())) {
+                                path = DeleteHelper.resolvePath(this, uri);
+                            }
+                        } catch (Throwable ignored) { }
+                        resolvedPaths.add(path == null ? "" : path);
+                    }
                     List<File> files = Staging.stage(this, uris);
                     List<PackageInfo> infos = new ArrayList<>();
                     for (File f : files) infos.add(parse(f));
-                    main.post(() -> bind(files, infos));
+                    main.post(() -> {
+                        oriPaths.clear();
+                        oriPaths.addAll(resolvedPaths);
+                        bind(files, infos);
+                    });
                 } catch (Throwable t) {
                     Log.e(TAG, "staging failed", t);
                     main.post(() -> cancel("读取安装包失败: " + t.getMessage()));
@@ -136,14 +182,14 @@ public class PromptActivity extends GlassActivity {
         content.addView(pillRow(cancelBtn, installButton));
     }
 
-    private TextView nameView;
-    private TextView pkgView;
-    private LinearLayout detailView;
-
     private void bind(List<File> files, List<PackageInfo> infos) {
         if (decided.get()) return;
         staged.clear();
         staged.addAll(files);
+        downRequired = false;
+        splitMissing = false;
+        downToggle = null;
+        delToggle = null;
 
         PackageInfo info = infos.isEmpty() ? null : infos.get(0);
         long bytes = 0;
@@ -170,16 +216,56 @@ public class PromptActivity extends GlassActivity {
             addLine("注意", "正在覆盖安装安装器自身");
         }
 
-        installButton.setEnabled(true);
-        installButton.setAlpha(1f);
+        if (Settings.show(this, Settings.SHOW_DELETE_TOGGLE)) {
+            try {
+                delToggle = secondaryPill(delLabel(), this::toggleDel);
+                detailView.addView(delToggle);
+            } catch (Throwable ignored) { }
+        }
+        updateInstallEnabled();
+    }
+
+    private void updateInstallEnabled() {
+        boolean blocked = downRequired
+                && Settings.show(this, Settings.SHOW_DOWNGRADE_TOGGLE)
+                && !allowDown;
+        boolean enabled = !staged.isEmpty() && !splitMissing && !blocked;
+        installButton.setEnabled(enabled);
+        installButton.setAlpha(enabled ? 1f : 0.45f);
     }
 
     /**
-     * Shows how the APK being installed compares with the copy already on the
-     * device: old version -> new version, upgrade / downgrade / same, and
-     * whether the signing certificates match.
+     * Compares the APK being installed with the copy already on the device.
+     * Each block is gated by its own Settings toggle.
      */
     private void bindVersions(PackageInfo info) {
+        boolean showCompare = Settings.show(this, Settings.SHOW_VERSION_COMPARE);
+        boolean showSig = Settings.show(this, Settings.SHOW_SIGNATURE);
+        boolean showCode = Settings.show(this, Settings.SHOW_VERSION_CODE);
+        boolean showSdk = Settings.show(this, Settings.SHOW_SDK);
+        boolean showSplit = Settings.show(this, Settings.SHOW_SPLIT);
+
+        try {
+            if (showCode) addLine("版本号", String.valueOf(longVersionCode(info)));
+            if (showSdk && info.applicationInfo != null) {
+                addLine("minSDK", info.applicationInfo.minSdkVersion
+                        + " / 目标 " + info.applicationInfo.targetSdkVersion);
+            }
+        } catch (Throwable ignored) { }
+
+        if (showSplit) {
+            try {
+                String[] splitNames = info.splitNames;
+                if (splitNames != null && splitNames.length > 1) {
+                    boolean missing = staged.size() < splitNames.length;
+                    addLine("分卷", staged.size() + " / " + splitNames.length
+                                    + (missing ? "（缺件）" : ""),
+                            missing ? destructive() : textPrimary());
+                    if (missing) splitMissing = true;
+                }
+            } catch (Throwable ignored) { }
+        }
+
         PackageInfo installed = null;
         try {
             installed = getPackageManager().getPackageInfo(info.packageName, 0);
@@ -190,48 +276,152 @@ public class PromptActivity extends GlassActivity {
         }
 
         if (installed == null) {
-            addLine("版本", versionText(info));
-            addLine("状态", "新安装", textSecondary());
+            if (showCompare) {
+                addLine("版本", versionText(info));
+                addLine("状态", "新安装", textSecondary());
+            }
+            bindPerms(null, info);
             return;
         }
 
         long oldCode = longVersionCode(installed);
         long newCode = longVersionCode(info);
-        addLine("版本", versionText(installed) + " → " + versionText(info));
-
-        String state;
-        int color;
-        if (newCode > oldCode) {
-            state = "升级";
-            color = accent();
-        } else if (newCode < oldCode) {
-            state = "降级";
-            color = destructive();
-        } else {
-            state = "相同版本";
-            color = textSecondary();
-        }
-        addLine("状态", state, color);
-
-        // A different signing certificate means the update will be rejected.
-        try {
-            PackageInfo current = getPackageManager()
-                    .getPackageInfo(info.packageName, signatureFlags());
-            Signature[] oldSigners = signersOf(current);
-            Signature[] newSigners = signersOf(info);
-            if (oldSigners != null && newSigners != null
-                    && oldSigners.length > 0 && newSigners.length > 0) {
-                boolean same = Arrays.equals(oldSigners, newSigners);
-                addLine("签名", same ? "一致" : "不一致，无法覆盖安装",
-                        same ? textPrimary() : destructive());
+        if (showCompare) {
+            addLine("版本", versionText(installed) + " → " + versionText(info));
+            String state;
+            int color;
+            if (newCode > oldCode) {
+                state = "升级";
+                color = accent();
+            } else if (newCode < oldCode) {
+                state = "降级";
+                color = destructive();
+            } else {
+                state = "相同版本";
+                color = textSecondary();
             }
+            addLine("状态", state, color);
+        }
+
+        if (newCode <= oldCode) {
+            downRequired = true;
+            if (Settings.show(this, Settings.SHOW_DOWNGRADE_TOGGLE)) {
+                try {
+                    downToggle = secondaryPill(dowLabel(), this::toggleDown);
+                    detailView.addView(downToggle);
+                } catch (Throwable ignored) { }
+            }
+        }
+
+        if (showSig) {
+            try {
+                PackageInfo current = getPackageManager()
+                        .getPackageInfo(info.packageName, signatureFlags());
+                Signature[] oldSigners = signersOf(current);
+                Signature[] newSigners = signersOf(info);
+                if (oldSigners != null && newSigners != null
+                        && oldSigners.length > 0 && newSigners.length > 0) {
+                    boolean same = Arrays.equals(oldSigners, newSigners);
+                    addLine("签名", same ? "一致" : "不一致，无法覆盖安装",
+                            same ? textPrimary() : destructive());
+                }
+            } catch (Throwable t) {
+                Log.w(TAG, "signature check failed", t);
+            }
+        }
+        bindPerms(installed, info);
+    }
+
+    private String dowLabel() {
+        return "允许降级/同版本覆盖：" + (allowDown ? "是" : "否");
+    }
+
+    private void toggleDown() {
+        allowDown = !allowDown;
+        if (downToggle != null) downToggle.setText(dowLabel());
+        Settings.set(this, Settings.ALLOW_DOWN, allowDown);
+        updateInstallEnabled();
+    }
+
+    private String delLabel() {
+        return "安装后删除安装包：" + (delApk ? "是" : "否");
+    }
+
+    private void toggleDel() {
+        delApk = !delApk;
+        if (delToggle != null) delToggle.setText(delLabel());
+        Settings.set(this, Settings.DELETE_APK, delApk);
+    }
+
+    private void bindPerms(PackageInfo oldInfo, PackageInfo newInfo) {
+        try {
+            if (Settings.show(this, Settings.SHOW_HARDENING)) {
+                addLine("加固状态", hardeningStatus());
+            }
+            if (!Settings.show(this, Settings.SHOW_NEW_PERMS)) return;
+            String[] requested = newInfo.requestedPermissions;
+            if (requested == null) requested = new String[0];
+            if (oldInfo != null && oldInfo.requestedPermissions != null) {
+                List<String> added = new ArrayList<>();
+                for (String p : requested) {
+                    if (p == null || added.contains(p)) continue;
+                    boolean existed = false;
+                    for (String old : oldInfo.requestedPermissions) {
+                        if (old != null && old.equals(p)) {
+                            existed = true;
+                            break;
+                        }
+                    }
+                    if (!existed) added.add(p);
+                }
+                if (!added.isEmpty()) {
+                    addLine("新增权限", added.size() + " 项：" + joinList(added, 6),
+                            destructive());
+                }
+            }
+        } catch (Throwable ignored) { }
+    }
+
+    private String hardeningStatus() {
+        try {
+            if (staged.isEmpty()) return "未知";
+            ZipFile zip = new ZipFile(staged.get(0));
+            try {
+                Enumeration<? extends ZipEntry> entries = zip.entries();
+                while (entries.hasMoreElements()) {
+                    String name = String.valueOf(entries.nextElement()).toLowerCase();
+                    if (name.contains("libprotect") || name.contains("libjiagu")) {
+                        return "360 / 梆梆加固";
+                    }
+                    if (name.contains("libshella") || name.contains("libshell")) {
+                        return "加固（壳）";
+                    }
+                    if (name.contains("libdexhelper") || name.contains("libkven")
+                            || name.contains("libcoco")) {
+                        return "加固";
+                    }
+                }
+            } finally {
+                try { zip.close(); } catch (Throwable ignored) { }
+            }
+            return "未加固";
         } catch (Throwable t) {
-            Log.w(TAG, "signature check failed", t);
+            return "未知";
         }
     }
 
+    private static String joinList(List<String> list, int max) {
+        StringBuilder sb = new StringBuilder();
+        for (int i = 0; i < list.size() && i < max; i++) {
+            if (i > 0) sb.append(", ");
+            sb.append(list.get(i));
+        }
+        if (list.size() > max) sb.append(" …");
+        return sb.toString();
+    }
+
     private static int signatureFlags() {
-        return android.os.Build.VERSION.SDK_INT >= 28
+        return Build.VERSION.SDK_INT >= 28
                 ? PackageManager.GET_SIGNING_CERTIFICATES
                 : PackageManager.GET_SIGNATURES;
     }
@@ -239,7 +429,7 @@ public class PromptActivity extends GlassActivity {
     @SuppressWarnings("deprecation")
     private static Signature[] signersOf(PackageInfo pi) {
         if (pi == null) return null;
-        if (android.os.Build.VERSION.SDK_INT >= 28) {
+        if (Build.VERSION.SDK_INT >= 28) {
             return pi.signingInfo == null ? null : pi.signingInfo.getApkContentsSigners();
         }
         return pi.signatures;
@@ -247,7 +437,7 @@ public class PromptActivity extends GlassActivity {
 
     @SuppressWarnings("deprecation")
     private static long longVersionCode(PackageInfo pi) {
-        return android.os.Build.VERSION.SDK_INT >= 28
+        return Build.VERSION.SDK_INT >= 28
                 ? pi.getLongVersionCode()
                 : pi.versionCode;
     }
@@ -286,13 +476,27 @@ public class PromptActivity extends GlassActivity {
     }
 
     private void onInstall() {
+        if (splitMissing) return;
+        boolean blocked = downRequired
+                && Settings.show(this, Settings.SHOW_DOWNGRADE_TOGGLE)
+                && !allowDown;
+        if (blocked) {
+            updateInstallEnabled();
+            return;
+        }
         if (!decided.compareAndSet(false, true)) return;
         try {
             ArrayList<String> paths = new ArrayList<>();
             for (File f : staged) paths.add(f.getAbsolutePath());
+            boolean delete = delApk && Settings.show(this, Settings.SHOW_DELETE_TOGGLE);
             Intent next = new Intent(this, ProgressActivity.class)
                     .putStringArrayListExtra(ProgressActivity.EXTRA_FILES, paths)
-                    .putExtra(ProgressActivity.EXTRA_LABEL, label);
+                    .putExtra(ProgressActivity.EXTRA_LABEL, label)
+                    .putExtra(ProgressActivity.EXTRA_DELAPK, delete ? "1" : "0")
+                    .putStringArrayListExtra(ProgressActivity.EXTRA_ORIG,
+                            new ArrayList<>(oriFiles))
+                    .putStringArrayListExtra(ProgressActivity.EXTRA_PATHS,
+                            new ArrayList<>(oriPaths));
             startActivity(next);
             launched = true;
         } catch (Throwable t) {
