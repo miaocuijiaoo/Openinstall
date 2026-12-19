@@ -100,8 +100,6 @@ public final class Entry extends XposedModule {
     /** Publishes a readable system property so the app UI can tell whether
      *  this module is actually loaded in system_server. Cleared on reboot. */
     private void markReady() {
-        // Property is scoped to this package name so a stale value from an
-        // older package can never make the app believe LSP is ready.
         final String key = "sys." + TARGET_PKG + ".lsp.ready";
         try {
             Class<?> sp = Class.forName("android.os.SystemProperties");
@@ -312,8 +310,16 @@ public final class Entry extends XposedModule {
             intent.setPackage(null);
             intent.setComponent(new ComponentName(TARGET_PKG, targetActivity));
             if (fromTask) {
-                // Caller already has a task stack: launch in place so the
-                // floating sheet stays above the calling app and returns to it.
+                // The calling app's own intent often carries NEW_TASK / NEW_DOCUMENT
+                // (Via, QQ, browsers do). Those flags would put our sheet in a
+                // separate task, so it covers the screen instead of floating over
+                // the caller. Strip them and launch inside the caller's task.
+                intent.setFlags(intent.getFlags()
+                        & ~(Intent.FLAG_ACTIVITY_NEW_TASK
+                            | Intent.FLAG_ACTIVITY_MULTIPLE_TASK
+                            | Intent.FLAG_ACTIVITY_NEW_DOCUMENT
+                            | Intent.FLAG_ACTIVITY_CLEAR_TASK
+                            | Intent.FLAG_ACTIVITY_TASK_ON_HOME));
                 intent.addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP
                         | Intent.FLAG_GRANT_READ_URI_PERMISSION);
             } else {
@@ -586,6 +592,63 @@ public final class Entry extends XposedModule {
             log("OplusPackageInstallInterceptManager not found, skip ColorOS bypass");
         } catch (Throwable t) {
             log("ColorOS bypass hook failed", t);
+        }
+
+        // ColorOS AppStartConfirm: only skip the confirmation when the target
+        // Activity belongs to Openinstall, leaving confirmations for all other
+        // apps intact. A null Pair means 'no confirmation needed'.
+        try {
+            Class<?> cls = Class.forName(
+                    "com.android.server.wm.OplusAppStartConfirmManager", false, cl);
+            Method target = null;
+            for (Method m : cls.getDeclaredMethods()) {
+                if ("checkStartActivityForConfirm".equals(m.getName())) {
+                    target = m;
+                    break;
+                }
+            }
+            if (target == null) {
+                log("OplusAppStartConfirmManager.checkStartActivityForConfirm not found");
+                return;
+            }
+            target.setAccessible(true);
+            log("hooking " + target);
+            hook(target).setPriority(XposedInterface.PRIORITY_DEFAULT).intercept(chain -> {
+                try {
+                    boolean ours = false;
+                    for (Object arg : chain.getArgs()) {
+                        if (arg instanceof android.content.pm.ActivityInfo) {
+                            android.content.pm.ActivityInfo ai = (android.content.pm.ActivityInfo) arg;
+                            if (ai.applicationInfo != null
+                                    && TARGET_PKG.equals(ai.applicationInfo.packageName)) {
+                                ours = true;
+                                break;
+                            }
+                        }
+                        if (arg instanceof Intent) {
+                            Intent in = (Intent) arg;
+                            ComponentName cn = in.getComponent();
+                            if (cn != null && TARGET_PKG.equals(cn.getPackageName())) {
+                                ours = true;
+                                break;
+                            }
+                            if (TARGET_PKG.equals(in.getPackage())) {
+                                ours = true;
+                                break;
+                            }
+                        }
+                    }
+                    if (ours) {
+                        log("skip AppStartConfirm for " + TARGET_PKG);
+                        return null;
+                    }
+                } catch (Throwable t) {
+                    log("AppStartConfirm target check error", t);
+                }
+                return chain.proceed();
+            });
+        } catch (Throwable t) {
+            log("AppStartConfirm hook failed", t);
         }
     }
 
