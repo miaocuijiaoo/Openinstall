@@ -33,6 +33,11 @@ final class Settings {
     static final String ALLOW_DOWN = "allow_down";
     static final String DELETE_APK = "delete_apk";
 
+    // Trusted app store: when it uses the standard PackageInstaller flow,
+    // ConfirmActivity approves the session without showing a dialog.
+    static final String TRUSTED_STORE_PKG = "trusted_store_pkg";
+    static final String TRUSTED_STORE_CERT = "trusted_store_cert";
+
     private static SharedPreferences prefs(Context c) {
         return c.getSharedPreferences(PREFS, Context.MODE_PRIVATE);
     }
@@ -52,6 +57,20 @@ final class Settings {
     static void set(Context c, String key, boolean value) {
         try {
             prefs(c).edit().putBoolean(key, value).apply();
+        } catch (Throwable ignored) { }
+    }
+
+    static String getString(Context c, String key) {
+        try {
+            return prefs(c).getString(key, "");
+        } catch (Throwable t) {
+            return "";
+        }
+    }
+
+    static void setString(Context c, String key, String value) {
+        try {
+            prefs(c).edit().putString(key, value == null ? "" : value).apply();
         } catch (Throwable ignored) { }
     }
 

@@ -19,6 +19,14 @@ final class Installer {
 
     static final String TAG = "YGInstaller";
 
+    static {
+        // The standalone LSPosed build is not a system app, so hidden-API
+        // enforcement would otherwise block setParentSessionId().
+        try {
+            org.lsposed.hiddenapibypass.HiddenApiBypass.addHiddenApiExemptions("L");
+        } catch (Throwable ignored) { }
+    }
+
     interface Progress {
         void stage(String text);
         void progress(long done, long total);

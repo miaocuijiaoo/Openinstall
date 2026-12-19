@@ -66,13 +66,12 @@ public class UninstallActivity extends GlassActivity {
                 content.addView(keepToggle);
             }
 
-            content.addView(pillRow(
+            setFooter(pillRow(
                     secondaryPill("取消", this::finish),
                     pill("卸载", destructive(), Color.WHITE, () -> {
                         runUninstall(pkg);
                         finish();
                     })));
-            fitSheet();
         } catch (Throwable t) {
             Log.e(TAG, "uninstall prompt failed", t);
             finish();

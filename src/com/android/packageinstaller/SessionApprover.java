@@ -12,6 +12,12 @@ final class SessionApprover {
     private static final String TAG = "YGInstaller";
     private static Method cached;
 
+    static {
+        try {
+            org.lsposed.hiddenapibypass.HiddenApiBypass.addHiddenApiExemptions("L");
+        } catch (Throwable ignored) { }
+    }
+
     private SessionApprover() { }
 
     static boolean approve(Context context, int sessionId, boolean accepted) {

@@ -31,6 +31,9 @@ abstract class GlassActivity extends Activity {
     LinearLayout content;
     private GlassSheet sheet;
     private FrameLayout root;
+    private boolean blurEnabled = true;
+    private java.util.function.Consumer<Boolean> blurListener;
+    private android.view.WindowManager windowManager;
     /**
      * Requests both blur channels. ROMs gate them separately, so a sheet can end
      * up with no blur at all if only one is asked for:
@@ -43,25 +46,45 @@ abstract class GlassActivity extends Activity {
             return;
         }
         try {
-            android.view.WindowManager wm = getSystemService(android.view.WindowManager.class);
-            boolean on = wm != null && wm.isCrossWindowBlurEnabled();
+            windowManager = getSystemService(android.view.WindowManager.class);
+            boolean on = windowManager != null && windowManager.isCrossWindowBlurEnabled();
+            blurEnabled = on;
             Log.i(TAG, "cross window blur enabled=" + on);
-            if (on) {
-                w.setBackgroundBlurRadius(dp(60));
-            } else {
-                Log.w(TAG, "background blur disabled on this ROM");
-            }
-        } catch (Throwable t) {
-            Log.w(TAG, "setBackgroundBlurRadius failed", t);
-        }
-        try {
+
             android.view.WindowManager.LayoutParams lp = w.getAttributes();
             lp.flags |= android.view.WindowManager.LayoutParams.FLAG_BLUR_BEHIND;
-            lp.setBlurBehindRadius(dp(40));
+            // Android docs recommend keeping blur radii at or below 150 px.
+            // dp(60) on a high-density tablet can exceed that and lose the blur.
+            lp.setBlurBehindRadius(Math.min(dp(40), 150));
             w.setAttributes(lp);
-            Log.i(TAG, "blur behind radius=" + dp(40));
+
+            // Set background blur unconditionally; unsupported devices ignore it.
+            // Calling it behind isCrossWindowBlurEnabled() made tablets that
+            // report false before attach fall back to a clear, unblurred card.
+            try {
+                w.setBackgroundBlurRadius(Math.min(dp(60), 150));
+            } catch (Throwable t) {
+                Log.w(TAG, "setBackgroundBlurRadius failed", t);
+            }
+            try {
+                w.setDimAmount(on ? 0.15f : 0.30f);
+            } catch (Throwable ignored) { }
+
+            if (windowManager != null) {
+                blurListener = enabled -> {
+                    blurEnabled = enabled;
+                    Log.i(TAG, "cross window blur changed=" + enabled);
+                    try {
+                        if (sheet != null) sheet.setBlurAvailable(enabled);
+                    } catch (Throwable ignored) { }
+                    try {
+                        getWindow().setDimAmount(enabled ? 0.15f : 0.30f);
+                    } catch (Throwable ignored) { }
+                };
+                windowManager.addCrossWindowBlurEnabledListener(blurListener);
+            }
         } catch (Throwable t) {
-            Log.w(TAG, "blur behind unavailable", t);
+            Log.w(TAG, "window blur setup failed", t);
         }
     }
 
@@ -88,6 +111,7 @@ abstract class GlassActivity extends Activity {
 
             sheet = new GlassSheet(this, 28f, 320f);
             content = sheet.content();
+            sheet.setBlurAvailable(blurEnabled);
 
             FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(
                     ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
@@ -123,6 +147,47 @@ abstract class GlassActivity extends Activity {
         } catch (Throwable t) {
             Log.e(TAG, "fitSheet failed", t);
         }
+    }
+
+    /**
+     * Pins the action row below the scrollable body. Without this, a tall sheet
+     * in landscape pushed its buttons past the bottom of the display, where
+     * they were clipped and could not be tapped.
+     */
+    void setFooter(View view) {
+        if (sheet != null) {
+            sheet.setFooter(view);
+            fitSheet();
+        } else {
+            try {
+                content.addView(view);
+            } catch (Throwable t) {
+                Log.e(TAG, "addView footer failed", t);
+            }
+        }
+    }
+
+    @Override
+    public void onConfigurationChanged(android.content.res.Configuration newConfig) {
+        super.onConfigurationChanged(newConfig);
+        if (sheet != null) {
+            sheet.post(() -> {
+                try {
+                    fitSheet();
+                } catch (Throwable ignored) { }
+            });
+        }
+    }
+
+    @Override
+    protected void onDestroy() {
+        if (android.os.Build.VERSION.SDK_INT >= 31
+                && windowManager != null && blurListener != null) {
+            try {
+                windowManager.removeCrossWindowBlurEnabledListener(blurListener);
+            } catch (Throwable ignored) { }
+        }
+        super.onDestroy();
     }
 
     /* ------------------------------------------------------------------ */

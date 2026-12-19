@@ -1,6 +1,0 @@
-id=com.android.packageinstaller
-name=Openinstall
-version=v9.0.5-settings
-versionCode=1000001905
-author=YG
-description=Open-source replacement for the system package installer. Silent install via PackageInstaller, liquid-glass UI.

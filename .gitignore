@@ -3,3 +3,7 @@ build/
 *.keystore
 local.properties
 .DS_Store
+
+build-lsp/
+Openinstall-LSP.apk
+*.idsig

@@ -1,9 +1,11 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
-    package="com.android.packageinstaller"
-    android:versionCode="1000001905"
-    android:versionName="9.0.5-settings">
+    package="com.miaocuijiao.installer"
+    android:versionCode="1000002000"
+    android:versionName="10.0.0-LSP">
 
+    <uses-permission android:name="android.permission.INTERNET" />
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
     <uses-permission android:name="android.permission.INSTALL_PACKAGES" />
     <uses-permission android:name="android.permission.DELETE_PACKAGES" />
     <uses-permission android:name="android.permission.USE_RESERVED_DISK" />
@@ -22,8 +24,8 @@
 
     <application
         android:label="Openinstall"
-        android:icon="@drawable/ic_launcher"
-        android:roundIcon="@drawable/ic_launcher"
+        android:icon="@mipmap/ic_launcher"
+        android:roundIcon="@mipmap/ic_launcher"
         android:allowBackup="false"
         android:requestLegacyExternalStorage="true"
         android:directBootAware="true"
@@ -31,10 +33,10 @@
 
         <!-- 桌面入口：操作与显示设置 -->
         <activity
-            android:name=".SettingsActivity"
+            android:name="com.android.packageinstaller.MainActivity"
             android:exported="true"
             android:label="Openinstall"
-            android:icon="@drawable/ic_launcher"
+            android:icon="@mipmap/ic_launcher"
             android:theme="@style/Theme.Installer.Settings">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
@@ -44,7 +46,7 @@
 
         <!-- 用户可见的安装确认框，默认焦点在“取消” -->
         <activity
-            android:name=".PromptActivity"
+            android:name="com.android.packageinstaller.PromptActivity"
             android:exported="true"
             android:excludeFromRecents="true"
             android:launchMode="standard"
@@ -77,14 +79,15 @@
             </intent-filter>
         </activity>
 
-        <!-- 系统回调：用户点了“安装”之后才会到达，属于同意的后半程 -->
+        <!-- 系统确认入口：其他应用走标准 PackageInstaller 流程时，框架把
+             CONFIRM_INSTALL 发到这里。必须显示确认界面，用户点安装后才能批准。 -->
         <activity
-            android:name=".ConfirmActivity"
+            android:name="com.android.packageinstaller.ConfirmActivity"
             android:exported="true"
             android:excludeFromRecents="true"
             android:launchMode="standard"
             android:noHistory="true"
-            android:theme="@android:style/Theme.NoDisplay"
+            android:theme="@style/Theme.Installer.Glass"
             android:configChanges="orientation|screenSize|keyboardHidden|density|uiMode|smallestScreenSize|screenLayout">
             <intent-filter android:priority="1000">
                 <action android:name="android.content.pm.action.CONFIRM_INSTALL" />
@@ -95,7 +98,7 @@
         </activity>
 
         <activity
-            android:name=".UninstallActivity"
+            android:name="com.android.packageinstaller.UninstallActivity"
             android:exported="true"
             android:excludeFromRecents="true"
             android:launchMode="standard"
@@ -112,7 +115,7 @@
 
         <!-- 安装进度 + 结果 -->
         <activity
-            android:name=".ProgressActivity"
+            android:name="com.android.packageinstaller.ProgressActivity"
             android:exported="false"
             android:excludeFromRecents="true"
             android:launchMode="standard"

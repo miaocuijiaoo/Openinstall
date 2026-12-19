@@ -97,8 +97,7 @@ public class ProgressActivity extends GlassActivity {
             transientViews.add(statusView);
 
             actions = new LinearLayout(this);
-            content.addView(actions);
-            fitSheet();
+            setFooter(actions);
 
             if (paths == null || paths.isEmpty()) { finishWith(false, "没有可安装的文件", null); return; }
             final List<File> apks = new ArrayList<>();
@@ -190,6 +189,13 @@ public class ProgressActivity extends GlassActivity {
                     actions.addView(pillRow(primaryPill("完成", this::finish), null));
                 }
             }
+            fitSheet();
+            // C: after a successful install, auto-dismiss the result sheet so the
+            // user lands back in the app they came from. Tap "打开" within the
+            // window to launch the installed app instead.
+            main.postDelayed(() -> {
+                try { if (!isFinishing()) finish(); } catch (Throwable ignored) { }
+            }, 2500L);
             return;
         }
 
@@ -201,6 +207,7 @@ public class ProgressActivity extends GlassActivity {
         } else {
             actions.addView(pillRow(primaryPill("关闭", this::finish), null));
         }
+        fitSheet();
     }
 
     private void addDetailText(String text) {

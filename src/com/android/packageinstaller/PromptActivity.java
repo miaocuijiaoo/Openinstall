@@ -179,7 +179,7 @@ public class PromptActivity extends GlassActivity {
         installButton.setAlpha(0.45f);
 
         TextView cancelBtn = secondaryPill("取消", () -> cancel("用户取消"));
-        content.addView(pillRow(cancelBtn, installButton));
+        setFooter(pillRow(cancelBtn, installButton));
     }
 
     private void bind(List<File> files, List<PackageInfo> infos) {
@@ -223,6 +223,7 @@ public class PromptActivity extends GlassActivity {
             } catch (Throwable ignored) { }
         }
         updateInstallEnabled();
+        fitSheet();
     }
 
     private void updateInstallEnabled() {
@@ -341,6 +342,7 @@ public class PromptActivity extends GlassActivity {
         if (downToggle != null) downToggle.setText(dowLabel());
         Settings.set(this, Settings.ALLOW_DOWN, allowDown);
         updateInstallEnabled();
+        fitSheet();
     }
 
     private String delLabel() {
@@ -349,7 +351,10 @@ public class PromptActivity extends GlassActivity {
 
     private void toggleDel() {
         delApk = !delApk;
-        if (delToggle != null) delToggle.setText(delLabel());
+        if (delToggle != null) {
+            delToggle.setText(delLabel());
+            fitSheet();
+        }
         Settings.set(this, Settings.DELETE_APK, delApk);
     }
 
